@@ -1,0 +1,100 @@
+diff --git a/vllm/models/qwen4_exp/amd/model.py b/vllm/models/qwen4_exp/amd/model.py
+index 675b9a9..6473452 100644
+--- a/vllm/models/qwen4_exp/amd/model.py
++++ b/vllm/models/qwen4_exp/amd/model.py
+@@ -44,6 +44,7 @@ from vllm.model_executor.models.qwen3_5 import (
+     Qwen3_5ForConditionalGeneration,
+     Qwen3_5Model,
+ )
++from vllm.model_executor.models.qwen2 import Qwen2MLP
+ from vllm.model_executor.models.qwen3_next import (
+     Qwen3NextAttention,
+     Qwen3NextSparseMoeBlock,
+@@ -248,11 +249,21 @@ class Qwen4ExpDecoderLayer(nn.Module):
+         else:
+             raise ValueError(f"Invalid layer_type {layer_type}")
+ 
+-        self.mlp = Qwen4ExpSparseMoeBlock(
+-            vllm_config=vllm_config,
+-            prefix=f"{prefix}.mlp",
+-            reduce_results=not self.use_hc_sequence_parallel,
+-        )
++        if int(getattr(config, "num_experts", 0) or 0) > 1:
++            self.mlp = Qwen4ExpSparseMoeBlock(
++                vllm_config=vllm_config,
++                prefix=f"{prefix}.mlp",
++                reduce_results=not self.use_hc_sequence_parallel,
++            )
++        else:
++            # Dense Qwen4: plain SwiGLU MLP (gate/up/down projections).
++            self.mlp = Qwen2MLP(
++                hidden_size=config.hidden_size,
++                intermediate_size=config.intermediate_size,
++                hidden_act=config.hidden_act,
++                quant_config=quant_config,
++                prefix=f"{prefix}.mlp",
++            )
+ 
+         hc_config = HyperConnectionConfig(
+             hc_count=config.hc_count,
+@@ -328,7 +339,9 @@ class Qwen4ExpDecoderLayer(nn.Module):
+         hidden_states, block_input, injection = mlp_hc.combine_and_mix(
+             hidden_states, attn_out, injection
+         )
+-        if self.use_sequence_parallel:
++        if self.use_sequence_parallel and isinstance(
++            self.mlp, Qwen4ExpSparseMoeBlock
++        ):
+             # MoE consumes local tokens and returns complete local outputs.
+             mlp_out = self.mlp(block_input, already_sequence_parallel=True)
+         else:
+diff --git a/vllm/models/qwen4_exp/nvidia/model.py b/vllm/models/qwen4_exp/nvidia/model.py
+index be16f1f..0ce4385 100644
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -41,6 +41,7 @@ from vllm.model_executor.models.interfaces import (
+     SupportsPP,
+     _require_is_multimodal,
+ )
++from vllm.model_executor.models.qwen2 import Qwen2MLP
+ from vllm.model_executor.models.qwen3_5 import (
+     Qwen3_5ForConditionalGeneration,
+     Qwen3_5Model,
+@@ -263,11 +264,21 @@ class Qwen4ExpDecoderLayer(nn.Module):
+         else:
+             raise ValueError(f"Invalid layer_type {layer_type}")
+ 
+-        self.mlp = Qwen4ExpSparseMoeBlock(
+-            vllm_config=vllm_config,
+-            prefix=f"{prefix}.mlp",
+-            reduce_results=not self.use_hc_sequence_parallel,
+-        )
++        if int(getattr(config, "num_experts", 0) or 0) > 1:
++            self.mlp = Qwen4ExpSparseMoeBlock(
++                vllm_config=vllm_config,
++                prefix=f"{prefix}.mlp",
++                reduce_results=not self.use_hc_sequence_parallel,
++            )
++        else:
++            # Dense Qwen4: plain SwiGLU MLP (gate/up/down projections).
++            self.mlp = Qwen2MLP(
++                hidden_size=config.hidden_size,
++                intermediate_size=config.intermediate_size,
++                hidden_act=config.hidden_act,
++                quant_config=quant_config,
++                prefix=f"{prefix}.mlp",
++            )
+ 
+         hc_config = HyperConnectionConfig(
+             hc_count=config.hc_count,
+@@ -345,7 +356,9 @@ class Qwen4ExpDecoderLayer(nn.Module):
+         hidden_states, block_input, injection = mlp_hc.combine_and_mix(
+             hidden_states, attn_out, injection
+         )
+-        if self.use_sequence_parallel:
++        if self.use_sequence_parallel and isinstance(
++            self.mlp, Qwen4ExpSparseMoeBlock
++        ):
+             # MoE consumes local tokens and returns complete local outputs.
+             mlp_out = self.mlp(block_input, already_sequence_parallel=True)
+         else:
